@@ -7,8 +7,9 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua,
-    NSApplication, NSApplicationDelegate, NSAutoresizingMaskOptions, NSBackingStoreType, NSButton,
-    NSCellImagePosition, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
+    NSApplication, NSApplicationDelegate, NSApplicationPresentationOptions,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSCellImagePosition, NSColor,
+    NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSFont,
     NSFontWeightSemibold, NSImageView, NSLayoutAttribute, NSLayoutConstraintOrientation,
     NSLayoutPriorityRequired, NSLineBreakMode, NSMenu, NSMenuItem, NSStackView, NSStackViewGravity,
     NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowDelegate,
@@ -84,6 +85,12 @@ define_class!(
             super::on_toggle_stats();
         }
 
+        // Not toggleFullScreen:, which is the window's own.
+        #[unsafe(method(toggleSessionFullScreen:))]
+        fn toggle_session_full_screen(&self, _sender: &AnyObject) {
+            super::on_toggle_fullscreen();
+        }
+
         #[unsafe(method(rescan:))]
         fn rescan(&self, _sender: &AnyObject) {
             super::on_rescan();
@@ -118,6 +125,30 @@ define_class!(
         #[unsafe(method(windowDidResignKey:))]
         fn window_did_resign_key(&self, _n: &NSNotification) {
             super::on_focus_lost();
+        }
+
+        #[unsafe(method(window:willUseFullScreenPresentationOptions:))]
+        fn full_screen_options(
+            &self,
+            _window: &NSWindow,
+            proposed: NSApplicationPresentationOptions,
+        ) -> NSApplicationPresentationOptions {
+            super::on_entering_fullscreen(proposed)
+        }
+
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn window_did_enter_full_screen(&self, _n: &NSNotification) {
+            super::on_fullscreen(true);
+        }
+
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn window_did_exit_full_screen(&self, _n: &NSNotification) {
+            super::on_fullscreen(false);
+        }
+
+        #[unsafe(method(windowDidFailToEnterFullScreen:))]
+        fn window_did_fail_to_enter_full_screen(&self, _window: &NSWindow) {
+            super::on_fullscreen(false);
         }
     }
 );
@@ -177,6 +208,8 @@ impl Ui {
         };
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&ns("TailRemote"));
+        // One window: keep AppKit's tab items out of the View menu.
+        NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
         window.setAcceptsMouseMovedEvents(true);
         window.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
         window.setContentMinSize(NSSize::new(480.0, 320.0));
@@ -474,8 +507,8 @@ pub fn quality_menu(
 }
 
 /// Minimal menu bar: Quit (Cmd+Q), an Edit menu so copy and paste work in
-/// the URL field, and a Display menu (returned) to switch screens while
-/// connected.
+/// the URL field, a View menu for full screen, and a Display menu (returned)
+/// to switch screens while connected.
 pub fn install_menu(
     mtm: MainThreadMarker,
     app: &NSApplication,
@@ -511,6 +544,17 @@ pub fn install_menu(
     let edit_item = item("Edit", None, "");
     edit_item.setSubmenu(Some(&edit));
     bar.addItem(&edit_item);
+
+    let view = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns("View"));
+    // The window handles it, and AppKit keeps the title right.
+    let full = item("Enter Full Screen", Some(sel!(toggleFullScreen:)), "f");
+    full.setKeyEquivalentModifierMask(
+        NSEventModifierFlags::Control | NSEventModifierFlags::Command,
+    );
+    view.addItem(&full);
+    let view_item = item("View", None, "");
+    view_item.setSubmenu(Some(&view));
+    bar.addItem(&view_item);
 
     let display = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns("Display"));
     let display_item = item("Display", None, "");

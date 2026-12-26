@@ -9,6 +9,7 @@
 use std::ptr::{self, NonNull};
 
 use objc2::rc::Retained;
+use objc2_app_kit::NSColor;
 use objc2_av_foundation::{
     AVLayerVideoGravityResizeAspect, AVQueuedSampleBufferRendering,
     AVQueuedSampleBufferRenderingStatus, AVSampleBufferDisplayLayer,
@@ -52,6 +53,8 @@ impl Video {
                 layer.setVideoGravity(g);
             }
         }
+        // The bars around the picture in full screen.
+        layer.setBackgroundColor(Some(&NSColor::blackColor().CGColor()));
         Self {
             layer,
             format: None,

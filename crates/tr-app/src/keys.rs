@@ -144,12 +144,16 @@ pub enum KeyAction {
     /// The game mouse shortcut was pressed: send these key-ups, then switch
     /// the mouse over.
     ToggleGame(Vec<InputEvent>),
+    /// The full screen shortcut was pressed: send these key-ups, then enter
+    /// or leave full screen.
+    ToggleFullscreen(Vec<InputEvent>),
 }
 
 #[derive(Debug, Default)]
 pub struct Keyboard {
     hotkey: Hotkey,
     game: Option<Hotkey>,
+    fullscreen: Option<Hotkey>,
     /// Key of a shortcut that is still down: its repeats are not for the
     /// host.
     swallowed: Option<String>,
@@ -158,11 +162,12 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    /// `hotkey` wins if both shortcuts are the same.
-    pub fn new(hotkey: Hotkey, game: Hotkey) -> Self {
+    /// If shortcuts are the same, the first one here wins.
+    pub fn new(hotkey: Hotkey, game: Hotkey, fullscreen: Hotkey) -> Self {
         Self {
             hotkey,
             game: Some(game),
+            fullscreen: Some(fullscreen),
             swallowed: None,
             held: Vec::new(),
         }
@@ -199,6 +204,10 @@ impl Keyboard {
             if self.game.as_ref().is_some_and(pressed) {
                 self.swallowed = Some(code.to_string());
                 return KeyAction::ToggleGame(self.release_all());
+            }
+            if self.fullscreen.as_ref().is_some_and(pressed) {
+                self.swallowed = Some(code.to_string());
+                return KeyAction::ToggleFullscreen(self.release_all());
             }
             let already = self.held.iter().any(|c| c == code);
             if !already {
@@ -370,12 +379,37 @@ mod tests {
         assert!(sent(k.handle("", true, false)).is_empty());
     }
 
+    fn with_defaults() -> Keyboard {
+        Keyboard::new(
+            Hotkey::default(),
+            "Ctrl+Option+Shift+G".parse().unwrap(),
+            "Ctrl+Option+Shift+F".parse().unwrap(),
+        )
+    }
+
+    #[test]
+    fn fullscreen_shortcut_toggles_once_per_press() {
+        let mut k = with_defaults();
+        for m in ["ControlLeft", "AltLeft", "ShiftLeft"] {
+            k.handle(m, true, false);
+        }
+        let KeyAction::ToggleFullscreen(ups) = k.handle("KeyF", true, false) else {
+            panic!("expected the full screen toggle");
+        };
+        assert_eq!(ups.len(), 3);
+        assert!(k.held().is_empty());
+        // Held down, it must not flip back and forth nor type an "f".
+        assert!(sent(k.handle("KeyF", true, true)).is_empty());
+        assert!(sent(k.handle("KeyF", false, false)).is_empty());
+        // The Mac's own chord for it stays the host's.
+        k.handle("ControlLeft", true, false);
+        k.handle("MetaLeft", true, false);
+        assert_eq!(sent(k.handle("KeyF", true, false)).len(), 1);
+    }
+
     #[test]
     fn game_shortcut_releases_and_its_repeats_never_reach_the_host() {
-        let mut k = Keyboard::new(
-            Hotkey::default(),
-            "Ctrl+Option+Shift+G".parse::<Hotkey>().unwrap(),
-        );
+        let mut k = with_defaults();
         for m in ["ControlLeft", "AltLeft", "ShiftLeft"] {
             k.handle(m, true, false);
         }
@@ -391,8 +425,8 @@ mod tests {
     }
 
     #[test]
-    fn escape_wins_over_an_identical_game_shortcut() {
-        let mut k = Keyboard::new(Hotkey::default(), Hotkey::default());
+    fn escape_wins_over_identical_shortcuts() {
+        let mut k = Keyboard::new(Hotkey::default(), Hotkey::default(), Hotkey::default());
         for m in ["ControlLeft", "AltLeft", "ShiftLeft"] {
             k.handle(m, true, false);
         }

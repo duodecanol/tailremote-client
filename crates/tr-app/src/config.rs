@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::keys::Hotkey;
 
 const DEFAULT_GAME_SHORTCUT: &str = "Ctrl+Option+Shift+G";
+const DEFAULT_FULLSCREEN_SHORTCUT: &str = "Ctrl+Option+Shift+F";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +22,8 @@ pub struct Config {
     pub release_shortcut: String,
     /// Shortcut that switches the game mouse on and off.
     pub game_shortcut: String,
+    /// Shortcut that enters and leaves full screen during a session.
+    pub fullscreen_shortcut: String,
     /// Show frames per second and ping over the picture.
     pub show_stats: bool,
     /// Capture system shortcuts (Cmd+Tab...) while the window has focus.
@@ -46,6 +49,7 @@ impl Default for Config {
             displays: BTreeMap::new(),
             release_shortcut: Hotkey::default().to_string(),
             game_shortcut: DEFAULT_GAME_SHORTCUT.into(),
+            fullscreen_shortcut: DEFAULT_FULLSCREEN_SHORTCUT.into(),
             show_stats: false,
             capture_system_keys: true,
             client_id: String::new(),
@@ -99,10 +103,12 @@ impl Config {
 
     /// The game mouse shortcut, falling back like [`Config::hotkey`].
     pub fn game_hotkey(&self) -> Hotkey {
-        self.game_shortcut.parse().unwrap_or_else(|e| {
-            log::warn!("{e}; using {DEFAULT_GAME_SHORTCUT}");
-            DEFAULT_GAME_SHORTCUT.parse().expect("the default parses")
-        })
+        parse_or(&self.game_shortcut, DEFAULT_GAME_SHORTCUT)
+    }
+
+    /// The full screen shortcut, falling back like [`Config::hotkey`].
+    pub fn fullscreen_hotkey(&self) -> Hotkey {
+        parse_or(&self.fullscreen_shortcut, DEFAULT_FULLSCREEN_SHORTCUT)
     }
 
     /// Make sure there is a client id, generating one from the clock and pid
@@ -118,6 +124,13 @@ impl Config {
         self.client_id = format!("tailremote-{:x}{:x}", nanos, std::process::id());
         true
     }
+}
+
+fn parse_or(shortcut: &str, default: &str) -> Hotkey {
+    shortcut.parse().unwrap_or_else(|e| {
+        log::warn!("{e}; using {default}");
+        default.parse().expect("the default parses")
+    })
 }
 
 /// `<config dir>/tailremote/config.json`, or `None` without a home.
@@ -181,9 +194,14 @@ mod tests {
         let c = Config {
             release_shortcut: "Q".into(),
             game_shortcut: "nonsense+".into(),
+            fullscreen_shortcut: "F".into(),
             ..Config::default()
         };
         assert_eq!(c.hotkey(), Hotkey::default());
         assert_eq!(c.game_hotkey().to_string(), DEFAULT_GAME_SHORTCUT);
+        assert_eq!(
+            c.fullscreen_hotkey().to_string(),
+            DEFAULT_FULLSCREEN_SHORTCUT
+        );
     }
 }

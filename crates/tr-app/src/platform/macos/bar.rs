@@ -33,6 +33,9 @@ pub struct Model {
     /// Shortcut for it, for the tooltip.
     pub game_shortcut: String,
     pub stats: bool,
+    pub fullscreen: bool,
+    /// Shortcut for it, for the tooltip.
+    pub fullscreen_shortcut: String,
 }
 
 /// Background of a button that is not under the pointer.
@@ -254,6 +257,7 @@ pub struct Bar {
     sound: Item,
     game: Item,
     stats: Item,
+    fullscreen: Item,
 }
 
 impl Bar {
@@ -287,6 +291,7 @@ impl Bar {
         let sound = Item::new(mtm, target, sel!(toggleSound:));
         let game = Item::new(mtm, target, sel!(toggleGame:));
         let stats = Item::new(mtm, target, sel!(toggleStats:));
+        let fullscreen = Item::new(mtm, target, sel!(toggleSessionFullScreen:));
 
         let display_row = row();
         let display_group = row();
@@ -302,6 +307,7 @@ impl Bar {
         stack.addArrangedSubview(&sound.view);
         stack.addArrangedSubview(&game.view);
         stack.addArrangedSubview(&stats.view);
+        stack.addArrangedSubview(&fullscreen.view);
 
         let view = NSVisualEffectView::new(mtm);
         view.setMaterial(NSVisualEffectMaterial::HUDWindow);
@@ -405,6 +411,7 @@ impl Bar {
             sound,
             game,
             stats,
+            fullscreen,
         }
     }
 
@@ -470,6 +477,17 @@ impl Bar {
             "Show frames per second and ping",
             on(m.stats),
         );
+        let (icon, tip) = if m.fullscreen {
+            ("arrow.down.right.and.arrow.up.left", "Leave full screen")
+        } else {
+            ("arrow.up.left.and.arrow.down.right", "Full screen")
+        };
+        self.fullscreen.set(
+            icon,
+            "",
+            &format!("{tip} ({})", m.fullscreen_shortcut),
+            on(m.fullscreen),
+        );
     }
 
     /// The bar, or the handle in its place.
@@ -502,6 +520,7 @@ impl Bar {
             &self.sound,
             &self.game,
             &self.stats,
+            &self.fullscreen,
         ]
         .into_iter()
         .for_each(on);

@@ -35,7 +35,8 @@ This is an independent project, not affiliated with TailRemote.
 - Full keyboard capture while the window is focused: Cmd+Tab, Cmd+Space, Mission Control, Ctrl+Arrow go to the host.
 - Gamepads: controllers paired with the Mac show up on a Linux host as Xbox 360 pads, through a small companion daemon (TailRemote itself has no gamepad support). See [Gamepads](#gamepads).
 - Game mouse: relative movement for games that turn a camera with the mouse, on Linux hosts through the same daemon. See [Game mouse](#game-mouse).
-- A toolbar over the picture, like the web viewer's: pin, switch the host's display without reconnecting, Maxxing or Data Saver, sound, game mouse, and a meter with frames per second and ping. It hides after a moment; click the small handle at the top to bring it back.
+- A toolbar over the picture, like the web viewer's: pin, switch the host's display without reconnecting, Maxxing or Data Saver, sound, game mouse, a meter with frames per second and ping, and full screen. It hides after a moment; click the small handle at the top to bring it back.
+- Full screen from the toolbar or with Ctrl+Option+Shift+F. The Mac's menu bar stays away while connected, and the window comes back when the session ends.
 - An escape hatch, Ctrl+Option+Shift+Q by default: releases every held key on the host, gives the keyboard back and returns to the connection screen.
 - Small: plain Rust plus Apple's frameworks through [objc2](https://github.com/madsmtm/objc2), WebRTC through [str0m](https://github.com/algesten/str0m). No Electron, no GUI toolkit.
 
@@ -115,6 +116,7 @@ The FPS button shows frames per second, the average ping and its peak over the l
 | `last_host` | | URL of the last host, shown first and prefilled |
 | `release_shortcut` | `"Ctrl+Option+Shift+Q"` | Escape hatch; modifiers Ctrl, Option, Shift, Cmd plus one key (`"Cmd+Ctrl+F12"`, `"Ctrl+Option+Esc"`) |
 | `game_shortcut` | `"Ctrl+Option+Shift+G"` | Switches the game mouse on and off |
+| `fullscreen_shortcut` | `"Ctrl+Option+Shift+F"` | Enters and leaves full screen while connected |
 | `show_stats` | `false` | Show frames per second and ping (the toolbar's FPS button) |
 | `capture_system_keys` | `true` | Send system shortcuts to the host (also a checkbox on the connection screen) |
 | `client_id` | random | Identifies this client to the host |

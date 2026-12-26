@@ -32,8 +32,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy, NSButton,
-    NSEvent, NSEventMask, NSEventType, NSImage, NSMenu, NSScreen, NSWindowStyleMask,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy,
+    NSApplicationPresentationOptions, NSButton, NSEvent, NSEventMask, NSEventType, NSImage, NSMenu,
+    NSScreen, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSData, NSPoint, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
@@ -217,6 +218,11 @@ struct App {
     /// Text over the picture until a moment.
     notice: Option<(String, Instant)>,
     stats_shown: Option<Instant>,
+    /// Full screen was entered during a session, so it ends with it.
+    session_fullscreen: bool,
+    /// The picture changed shape in full screen: size the window to it on
+    /// the way out.
+    refit: bool,
     /// Menu bar "Display" menu, filled while streaming.
     display_menu: Retained<NSMenu>,
     wake_pending: Arc<AtomicBool>,
@@ -279,6 +285,8 @@ pub fn run(host: Option<String>) -> ExitCode {
         game: None,
         notice: None,
         stats_shown: None,
+        session_fullscreen: false,
+        refit: false,
         display_menu,
         wake_pending: Arc::new(AtomicBool::new(false)),
         closing: Closing::default(),
@@ -413,6 +421,58 @@ fn on_toggle_stats() {
         a.stats_shown = None;
         a.update_bar();
     });
+}
+
+fn on_toggle_fullscreen() {
+    with_app(App::toggle_fullscreen);
+}
+
+/// AppKit is about to go full screen, whoever asked for it. During a session
+/// the menu bar must not come down over the toolbar when the pointer reaches
+/// for it; the toolbar and the shortcut are the way out.
+fn on_entering_fullscreen(
+    proposed: NSApplicationPresentationOptions,
+) -> NSApplicationPresentationOptions {
+    let streaming = with_app(|a| {
+        a.session_fullscreen = matches!(a.state, State::Streaming(_));
+        a.session_fullscreen
+    });
+    if streaming == Some(true) {
+        NSApplicationPresentationOptions::FullScreen
+            | NSApplicationPresentationOptions::HideDock
+            | NSApplicationPresentationOptions::HideMenuBar
+    } else {
+        proposed
+    }
+}
+
+/// Full screen was entered or left, animation included.
+fn on_fullscreen(on: bool) {
+    // On a later turn: AppKit may be calling from inside one of our updates.
+    DispatchQueue::main().exec_async(move || {
+        with_app(|a| a.on_fullscreen(on));
+        bar_tick();
+        leave_idle_fullscreen();
+    });
+}
+
+/// Enter or leave full screen. AppKit calls the window's delegate meanwhile,
+/// so never call it with the app state borrowed.
+fn flip_fullscreen() {
+    if let Some(w) = with_app(|a| a.ui.window.clone()) {
+        w.toggleFullScreen(None);
+    }
+}
+
+/// Back to a window once the session that went full screen is over. Not
+/// while reconnecting. Does nothing in the middle of the animation, where
+/// AppKit ignores it; it is called again when that ends.
+fn leave_idle_fullscreen() {
+    let leave =
+        with_app(|a| a.session_fullscreen && matches!(a.state, State::Picker) && a.is_fullscreen());
+    if leave == Some(true) {
+        flip_fullscreen();
+    }
 }
 
 /// Hide the toolbar when its time is up, else come back when it may be.
@@ -647,6 +707,7 @@ impl App {
         };
         let mut escape = false;
         let mut toggle_game = false;
+        let mut toggle_fullscreen = false;
         for down in edges {
             match s.keyboard.handle(code, down, repeat) {
                 KeyAction::Send(evs) => evs.into_iter().for_each(|e| s.session.send_input(e)),
@@ -658,10 +719,17 @@ impl App {
                     evs.into_iter().for_each(|e| s.session.send_input(e));
                     toggle_game = true;
                 }
+                KeyAction::ToggleFullscreen(evs) => {
+                    evs.into_iter().for_each(|e| s.session.send_input(e));
+                    toggle_fullscreen = true;
+                }
             }
         }
         if toggle_game {
             self.toggle_game();
+        }
+        if toggle_fullscreen {
+            self.toggle_fullscreen();
         }
         if escape {
             self.end_stream(Some("Disconnected. Keyboard released."));
@@ -951,6 +1019,8 @@ impl App {
             Err(e) => {
                 self.state = State::Picker;
                 self.ui.set_status(&format!("Could not connect: {e}"));
+                // Reconnecting had kept it.
+                DispatchQueue::main().exec_async(leave_idle_fullscreen);
                 return;
             }
         };
@@ -966,7 +1036,11 @@ impl App {
             .insert(c.url.clone(), c.display.id.clone());
         self.save_config();
         let display_size = (c.display.pixel_width, c.display.pixel_height);
-        let keyboard = Keyboard::new(self.config.hotkey(), self.config.game_hotkey());
+        let keyboard = Keyboard::new(
+            self.config.hotkey(),
+            self.config.game_hotkey(),
+            self.config.fullscreen_hotkey(),
+        );
         let changes = apply_changes(c.session.control(), generation);
         self.video.reset();
         self.ui.show_video(true);
@@ -1064,6 +1138,8 @@ impl App {
             game: self.game.is_some(),
             game_shortcut: self.config.game_hotkey().to_string(),
             stats: self.config.show_stats,
+            fullscreen: self.is_fullscreen(),
+            fullscreen_shortcut: self.config.fullscreen_hotkey().to_string(),
         });
         self.ui.bar.show(self.reveal.visible());
     }
@@ -1248,6 +1324,41 @@ impl App {
         log::info!("game mouse off");
     }
 
+    fn is_fullscreen(&self) -> bool {
+        self.ui
+            .window
+            .styleMask()
+            .contains(NSWindowStyleMask::FullScreen)
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        if self.is_fullscreen() {
+            // The held pointer may end up outside the smaller window.
+            self.stop_game();
+        }
+        DispatchQueue::main().exec_async(flip_fullscreen);
+    }
+
+    fn on_fullscreen(&mut self, on: bool) {
+        if !on {
+            self.session_fullscreen = false;
+        }
+        let refit = !on && std::mem::take(&mut self.refit);
+        let State::Streaming(s) = &self.state else {
+            return;
+        };
+        if refit {
+            let dims = self.video.dims().unwrap_or(s.display_size);
+            self.fit_window(dims);
+        }
+        if on {
+            let shortcut = self.config.fullscreen_hotkey();
+            self.notify(&format!("Full screen. {shortcut} goes back to the window"));
+        }
+        self.reveal.show(Instant::now());
+        self.update_bar();
+    }
+
     fn notify(&mut self, text: &str) {
         self.notice = Some((text.to_string(), Instant::now() + NOTICE_TIME));
         self.stats_shown = None;
@@ -1363,12 +1474,8 @@ impl App {
 
     /// Size the window to the video's aspect, as large as fits on screen.
     fn fit_window(&mut self, dims: (u32, u32)) {
-        let full = self
-            .ui
-            .window
-            .styleMask()
-            .contains(NSWindowStyleMask::FullScreen);
-        if full {
+        if self.is_fullscreen() {
+            self.refit = true;
             return;
         }
         let Some(screen) = self
@@ -1442,6 +1549,8 @@ impl App {
         }
         self.refresh_host_list();
         self.start_scan();
+        // After this borrow ends, and after a reconnect has begun.
+        DispatchQueue::main().exec_async(leave_idle_fullscreen);
     }
 
     /// The Display menu lists the host's displays while streaming, with the
